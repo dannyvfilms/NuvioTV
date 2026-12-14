@@ -20,7 +20,7 @@ object DebridFormatterWebPage {
         val appName = context?.getString(R.string.app_name) ?: "NuvioTV"
         return """
 <!DOCTYPE html>
-<html lang="en">
+<html ${WebPageDirection.htmlAttributes(rawContext)}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
@@ -300,6 +300,10 @@ object DebridFormatterWebPage {
       <span class="chip">{stream.audioTags::join(' | ')}</span>
       <span class="chip">{stream.rseMatched::join(' | ')}</span>
       <span class="chip">{stream.size::bytes}</span>
+      <span class="chip">{stream.bitrate}</span>
+      <span class="chip">{stream.age}</span>
+      <span class="chip">{stream.tier}</span>
+      <span class="chip">{stream.languageEmojis::join(' ')}</span>
       <span class="chip">{service.cached::istrue["Ready"||"Not Ready"]}</span>
     </div>
 
@@ -365,6 +369,7 @@ object DebridFormatterWebPage {
   </div>
 
   <div class="actions">
+    <button class="btn" id="detailed">${s(R.string.web_debrid_preset_detailed, "Detailed Preset").html()}</button>
     <button class="btn" id="defaults">${s(R.string.web_debrid_restore_default, "Restore Default").html()}</button>
     <button class="btn" id="save">${s(R.string.web_debrid_save_settings, "Save Settings").html()}</button>
   </div>
@@ -372,6 +377,7 @@ object DebridFormatterWebPage {
 </div>
 <script>
 let defaults = null;
+let presets = {};
 const nameBox = document.getElementById('nameTemplate');
 const descBox = document.getElementById('descriptionTemplate');
 const statusBox = document.getElementById('status');
@@ -390,7 +396,7 @@ const options = {
   audioTags: [['ATMOS','Atmos'],['DD_PLUS','DD+'],['DD','DD'],['DTS_X','DTS:X'],['DTS_HD_MA','DTS-HD MA'],['DTS_HD','DTS-HD'],['DTS_ES','DTS-ES'],['DTS','DTS'],['TRUEHD','TrueHD'],['OPUS','OPUS'],['FLAC','FLAC'],['AAC','AAC'],['UNKNOWN','Unknown']],
   audioChannels: [['CH_7_1','7.1'],['CH_6_1','6.1'],['CH_5_1','5.1'],['CH_2_0','2.0'],['UNKNOWN','Unknown']],
   encodes: [['AV1','AV1'],['HEVC','HEVC'],['AVC','AVC'],['XVID','XviD'],['DIVX','DivX'],['UNKNOWN','Unknown']],
-  languages: [['EN','English'],['HI','Hindi'],['IT','Italian'],['ES','Spanish'],['FR','French'],['DE','German'],['PT','Portuguese'],['JA','Japanese'],['KO','Korean'],['ZH','Chinese'],['MULTI','Multi'],['UNKNOWN','Unknown']]
+  languages: [['EN','English'],['HI','Hindi'],['IT','Italian'],['ES','Spanish'],['FR','French'],['DE','German'],['PT','Portuguese'],['JA','Japanese'],['KO','Korean'],['ZH','Chinese'],['HE','Hebrew'],['MULTI','Multi'],['UNKNOWN','Unknown']]
 };
 const groups = [
   ['preferredResolutions','${s(R.string.debrid_stream_resolutions_preferred, "Preferred resolutions").js()}','resolutions'],
@@ -481,6 +487,7 @@ async function load(){
   nameBox.value = body.settings.nameTemplate ?? defaults.nameTemplate;
   descBox.value = body.settings.descriptionTemplate ?? defaults.descriptionTemplate;
   applyPreferences(body.settings.streamPreferences || defaults.streamPreferences);
+  presets = body.presets || {};
 }
 async function save(){
   statusBox.textContent = '${s(R.string.web_status_saving, "Saving…").js()}';
@@ -505,9 +512,15 @@ document.getElementById('defaults').addEventListener('click',()=>{
   descBox.value = defaults.descriptionTemplate;
   applyPreferences(defaults.streamPreferences);
 });
+document.getElementById('detailed').addEventListener('click',()=>{
+  if(!presets.detailed)return;
+  nameBox.value = presets.detailed.nameTemplate;
+  descBox.value = presets.detailed.descriptionTemplate;
+});
 renderRules();
 load().catch(()=>{statusBox.textContent='${s(R.string.web_debrid_status_load_error, "Could not load Debrid settings").js()}';statusBox.className='status error';});
 </script>
+${WebPageDirection.AUTO_DIRECTION_SCRIPT}
 </body>
 </html>
 """.trimIndent()

@@ -2,6 +2,7 @@
 
 package com.nuvio.tv.ui.screens.account
 
+import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.theme.NuvioTheme
 
 import androidx.activity.compose.BackHandler
@@ -51,6 +52,7 @@ import androidx.tv.material3.Text
 import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.model.AuthState
+import androidx.compose.material.icons.automirrored.filled.Logout
 
 private const val SHOW_SYNC_CODE_FEATURES = false
 
@@ -324,8 +326,8 @@ private fun LinkedDevicesSection(
                     Button(
                         onClick = { onUnlink(device.deviceUserId) },
                         colors = ButtonDefaults.colors(
-                            containerColor = Color(0xFFC62828).copy(alpha = 0.2f),
-                            focusedContainerColor = Color(0xFFC62828).copy(alpha = 0.4f),
+                            containerColor = NuvioPrimitives.red600.copy(alpha = 0.2f),
+                            focusedContainerColor = NuvioPrimitives.red600.copy(alpha = 0.4f),
                             contentColor = Color(0xFFF44336),
                             focusedContentColor = Color(0xFFF44336)
                         ),
@@ -351,8 +353,8 @@ private fun SignOutButton(onClick: () -> Unit) {
     Button(
         onClick = onClick,
         colors = ButtonDefaults.colors(
-            containerColor = Color(0xFFC62828).copy(alpha = 0.15f),
-            focusedContainerColor = Color(0xFFC62828).copy(alpha = 0.3f),
+            containerColor = NuvioPrimitives.red600.copy(alpha = 0.15f),
+            focusedContainerColor = NuvioPrimitives.red600.copy(alpha = 0.3f),
             contentColor = Color(0xFFF44336),
             focusedContentColor = Color(0xFFF44336)
         ),
@@ -363,7 +365,7 @@ private fun SignOutButton(onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.Logout,
+                imageVector = Icons.AutoMirrored.Filled.Logout,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp)
             )

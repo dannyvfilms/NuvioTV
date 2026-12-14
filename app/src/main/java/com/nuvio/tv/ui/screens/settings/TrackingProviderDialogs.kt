@@ -58,13 +58,15 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import com.nuvio.tv.R
 import com.nuvio.tv.core.qr.QrCodeGenerator
-import com.nuvio.tv.data.repository.TraktProgressService
+import com.nuvio.tv.data.trakt.TraktCachedStats
 import com.nuvio.tv.data.simkl.SIMKL_AUTOMATIC_REFRESH_INTERVAL_MINUTES
 import com.nuvio.tv.data.simkl.SimklConnectionMode
 import com.nuvio.tv.ui.components.LoadingIndicator
 import com.nuvio.tv.ui.components.NuvioDialog
 import com.nuvio.tv.ui.theme.NuvioMotion
+import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.theme.NuvioTheme
+import com.nuvio.tv.ui.util.rememberRawSvgPainter
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.delay
 
@@ -73,6 +75,7 @@ internal fun TraktAccountDialog(
     state: TraktUiState,
     onStartConnection: () -> Unit,
     onRetryPolling: () -> Unit,
+    onSync: () -> Unit,
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -97,6 +100,7 @@ internal fun TraktAccountDialog(
                 errorMessage = state.errorMessage,
                 isLoading = state.isLoading,
                 onDisconnect = onDisconnect,
+                onSync = onSync,
                 tokenRefreshText = state.tokenExpiresAtMillis?.let { expiresAt ->
                     stringResource(
                         R.string.trakt_token_refreshes,
@@ -488,7 +492,7 @@ internal fun ConnectedTrackingAccountContent(
     onDisconnect: () -> Unit,
     onSync: (() -> Unit)? = null,
     tokenRefreshText: String? = null,
-    stats: TraktProgressService.TraktCachedStats? = null,
+    stats: TraktCachedStats? = null,
     isStatsLoading: Boolean = false,
     onVisit: (() -> Unit)? = null,
     onInfo: (() -> Unit)? = null
@@ -652,10 +656,15 @@ private fun TrackingConnectedWordmark(
     logo: Painter,
     contentDescription: String
 ) {
-    if (brand == TrackingDialogBrand.MDBLIST) {
+    val namedLogo = when (brand) {
+        TrackingDialogBrand.MDBLIST -> R.string.mdblist_name
+        TrackingDialogBrand.FLOPPY -> R.string.floppy_name
+        else -> null
+    }
+    if (namedLogo != null) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Image(painter = logo, contentDescription = null, modifier = Modifier.size(40.dp))
-            Text(stringResource(R.string.mdblist_name), color = Color.White, style = MaterialTheme.typography.headlineSmall)
+            Text(stringResource(namedLogo), color = Color.White, style = MaterialTheme.typography.headlineSmall)
         }
         return
     }
@@ -669,7 +678,7 @@ private fun TrackingConnectedWordmark(
             TrackingDialogBrand.SIMKL -> Modifier
                 .width(124.dp)
                 .height(30.dp)
-            TrackingDialogBrand.MDBLIST -> Modifier.size(40.dp)
+            TrackingDialogBrand.MDBLIST, TrackingDialogBrand.FLOPPY -> Modifier.size(40.dp)
         },
         contentScale = ContentScale.Fit,
         alignment = Alignment.CenterStart
@@ -796,7 +805,7 @@ private fun TrackingBrandMessage(
 }
 
 @Composable
-private fun TrackingProviderWordmark(
+internal fun TrackingProviderWordmark(
     logo: Painter,
     contentDescription: String,
     label: String? = null
@@ -825,7 +834,8 @@ private fun TrackingProviderWordmark(
 internal enum class TrackingDialogBrand {
     TRAKT,
     SIMKL,
-    MDBLIST
+    MDBLIST,
+    FLOPPY
 }
 
 private fun TrackingDialogBrand.cardBrush(): Brush = when (this) {
@@ -833,16 +843,19 @@ private fun TrackingDialogBrand.cardBrush(): Brush = when (this) {
         colors = listOf(Color(0xFF7D279B), Color(0xFFD61F56), Color(0xFFF22125))
     )
     TrackingDialogBrand.SIMKL -> Brush.linearGradient(
-        colors = listOf(Color(0xFF050505), Color(0xFF292929), Color(0xFF111111))
+        colors = listOf(Color(0xFF050505), Color(0xFF292929), NuvioPrimitives.neutral925)
     )
     TrackingDialogBrand.MDBLIST -> Brush.linearGradient(
         colors = listOf(Color(0xFF173D69), Color(0xFF225C97), Color(0xFF16385D))
+    )
+    TrackingDialogBrand.FLOPPY -> Brush.linearGradient(
+        colors = listOf(Color(0xFF1E2754), Color(0xFF2F3C7E), Color(0xFF1A2147))
     )
 }
 
 @Composable
 private fun TraktConnectedStatsStrip(
-    stats: TraktProgressService.TraktCachedStats?,
+    stats: TraktCachedStats?,
     isLoading: Boolean
 ) {
     val values = if (isLoading) {
@@ -931,6 +944,54 @@ internal fun formatTrackingDuration(valueMs: Long): String {
     }
 }
 
+/**
+ * Shown when a free Simkl account tries to turn rewatch recording on.
+ *
+ * Simkl stores rewatch sessions for Pro and VIP accounts only, so the picker keeps its previous value
+ * until the plan allows the change. Mobile opens the page with the Pro offer through `LocalUriHandler`,
+ * which TV does not have at this layer, so the link is opened through an `Intent` in `runCatching`,
+ * the same as TV does elsewhere, and a failed open is reported in the dialog, not a silent click.
+ */
+@Composable
+internal fun SimklRewatchUpgradeDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var browserFailed by remember { mutableStateOf(false) }
+
+    NuvioDialog(
+        onDismiss = onDismiss,
+        title = stringResource(R.string.settings_tracking_rewatch_pro_title),
+        subtitle = stringResource(R.string.settings_tracking_rewatch_pro_description),
+        width = 560.dp,
+        suppressFirstKeyUp = false
+    ) {
+        if (browserFailed) {
+            Text(
+                text = stringResource(R.string.error_open_browser_failed),
+                style = MaterialTheme.typography.bodySmall,
+                color = NuvioTheme.colors.Error
+            )
+        }
+        SettingsDialogActionRow {
+            SettingsDialogActionButton(
+                text = stringResource(R.string.settings_tracking_rewatch_pro_not_now),
+                onClick = onDismiss
+            )
+            SettingsDialogActionButton(
+                text = stringResource(R.string.settings_tracking_rewatch_pro_upgrade),
+                onClick = {
+                    browserFailed = false
+                    val opened = runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SIMKL_VIP_URL)))
+                    }.isSuccess
+                    browserFailed = !opened
+                },
+                primary = true
+            )
+        }
+    }
+}
+
+private const val SIMKL_VIP_URL = "https://simkl.com/vip/"
 private const val TRAKT_ACTIVATION_URL = "https://trakt.tv/activate"
 private const val SIMKL_WEBSITE_URL = "https://simkl.com"
 private const val SIMKL_SYNC_GUIDE_URL = "https://api.simkl.org/guides/sync"

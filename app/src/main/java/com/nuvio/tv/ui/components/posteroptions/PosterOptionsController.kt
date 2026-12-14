@@ -14,6 +14,7 @@ import com.nuvio.tv.domain.model.ListMembershipChanges
 import com.nuvio.tv.domain.model.MetaPreview
 import com.nuvio.tv.domain.model.Video
 import com.nuvio.tv.domain.model.WatchProgress
+import com.nuvio.tv.domain.model.isSeriesLikeType
 import com.nuvio.tv.domain.repository.LibraryRepository
 import com.nuvio.tv.domain.repository.MetaRepository
 import com.nuvio.tv.domain.repository.WatchProgressRepository
@@ -402,7 +403,7 @@ class PosterOptionsController @Inject constructor(
     fun toggleMovieWatched() {
         val state = _state.value
         val item = state.target ?: return
-        if (!item.apiType.equals("movie", ignoreCase = true)) return
+        if (isSeriesLikeType(item.apiType)) return
         if (state.isWatchedPending) return
         val scope = this.scope ?: return
 
@@ -447,10 +448,15 @@ class PosterOptionsController @Inject constructor(
 
         val currentlyWatched = state.isWatched
 
-        // Optimistic UI update — badge changes immediately
-        val currentIds = watchedSeriesStateHolder.fullyWatchedSeriesIds.value
-        val optimisticIds = if (currentlyWatched) currentIds - item.id else currentIds + item.id
-        watchedSeriesStateHolder.update(optimisticIds)
+        // Optimistic UI update — badge changes immediately. Only this series' id changes, and only this
+        // id is reverted: the profile's saved ids can load in the meantime, and a copy of the ids taken
+        // now would drop them on revert.
+        val seriesId = item.id
+        // The profile the optimistic change was made for, or null when the holder dropped it or it changed
+        // nothing (the series' badge already matched): then there is nothing to revert.
+        val optimisticProfileId = watchedSeriesStateHolder.updateIds { ids ->
+            if (currentlyWatched) ids - seriesId else ids + seriesId
+        }
 
         _state.update { it.copy(isWatchedPending = true) }
         scope.launch {
@@ -463,8 +469,13 @@ class PosterOptionsController @Inject constructor(
                 }
             }.onFailure { error ->
                 Log.w(TAG, "Failed to toggle series watched for ${canonical.id}: ${error.message}")
-                // Revert optimistic update on failure
-                watchedSeriesStateHolder.update(currentIds)
+                // Revert optimistic update on failure, for the profile it was made in: after a
+                // profile switch the holder drops it instead of writing it to the new profile.
+                if (optimisticProfileId != null) {
+                    watchedSeriesStateHolder.updateIds(optimisticProfileId) { ids ->
+                        if (currentlyWatched) ids + seriesId else ids - seriesId
+                    }
+                }
             }
             _state.update { it.copy(isWatchedPending = false) }
         }
@@ -472,10 +483,9 @@ class PosterOptionsController @Inject constructor(
 
     private suspend fun markSeriesWatched(item: MetaPreview) {
         val episodes = fetchSeriesEpisodes(item).filter { it.season != null && it.episode != null && it.season != 0 }
-        if (episodes.isEmpty()) {
-            watchProgressRepository.markAsCompleted(buildCompletedMovieProgress(item))
-            return
-        }
+        // Without episodes the only mark left is a show-level one, which trackers answer by marking
+        // every episode watched. Fail instead so the optimistic badge is reverted.
+        check(episodes.isNotEmpty()) { "No episodes found for ${item.id}" }
 
         val progressList = episodes.map { video ->
             WatchProgress(
@@ -501,7 +511,7 @@ class PosterOptionsController @Inject constructor(
     private suspend fun unmarkSeriesWatched(item: MetaPreview) {
         val episodes = fetchSeriesEpisodes(item).filter { it.season != null && it.episode != null && it.season != 0 }
         if (episodes.isEmpty()) {
-            watchProgressRepository.removeFromHistory(item.id, videoId = item.imdbId)
+            watchProgressRepository.removeFromHistory(item.id, videoId = item.imdbId, contentType = "series")
             return
         }
 

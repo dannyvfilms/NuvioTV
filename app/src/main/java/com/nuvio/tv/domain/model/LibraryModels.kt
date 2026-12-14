@@ -60,7 +60,8 @@ enum class LibrarySourceMode {
     LOCAL,
     TRAKT,
     SIMKL,
-    MDBLIST
+    MDBLIST,
+    FLOPPY
 }
 
 enum class LibraryListPrivacy(val apiValue: String) {
@@ -95,7 +96,8 @@ data class LibraryListTab(
     enum class Type {
         WATCHLIST,
         PERSONAL,
-        STATUS
+        STATUS,
+        EXTERNAL
     }
 }
 

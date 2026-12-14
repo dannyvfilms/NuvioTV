@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -28,6 +28,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
@@ -259,7 +262,7 @@ private fun PauseMetadataView(
                 LazyRow(
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     content = {
-                        items(cast.take(8)) { member ->
+                        items(mergePauseCast(cast).take(8)) { member ->
                             CastChip(member = member, onClick = { onCastSelected(member) })
                         }
                     }
@@ -305,12 +308,14 @@ private fun CastDetailView(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .clickable(onClick = onBack)
+                .semantics { role = Role.Button }
                 .padding(bottom = 28.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.ArrowBack,
-                contentDescription = stringResource(R.string.cd_back),
+                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = null,
                 tint = NuvioTheme.colors.TextSecondary,
                 modifier = Modifier.size(NuvioTheme.spacing.xl)
             )
@@ -318,8 +323,7 @@ private fun CastDetailView(
             Text(
                 text = stringResource(R.string.pause_back_to_details),
                 style = MaterialTheme.typography.bodyMedium,
-                color = NuvioTheme.colors.TextSecondary,
-                modifier = Modifier.clickable(onClick = onBack)
+                color = NuvioTheme.colors.TextSecondary
             )
         }
 
@@ -365,4 +369,31 @@ private fun CastDetailView(
             }
         }
     }
+}
+
+/**
+ * Directors, writers and actors arrive as one list, so a person credited more than once (for example
+ * a director who also acts) would get one chip per credit. Keep one entry per person, in first-seen
+ * order, with their roles joined.
+ */
+internal fun mergePauseCast(cast: List<MetaCastMember>): List<MetaCastMember> {
+    val merged = LinkedHashMap<String, MetaCastMember>()
+    for (member in cast) {
+        val key = member.tmdbId?.let { "tmdb:$it" } ?: "name:${member.name.trim().lowercase()}"
+        val existing = merged[key]
+        if (existing == null) {
+            merged[key] = member
+            continue
+        }
+        val roles = listOfNotNull(existing.character, member.character)
+            .flatMap { it.split(" / ") }
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinctBy { it.lowercase() }
+        merged[key] = existing.copy(
+            character = roles.joinToString(" / ").ifEmpty { null },
+            photo = existing.photo ?: member.photo
+        )
+    }
+    return merged.values.toList()
 }

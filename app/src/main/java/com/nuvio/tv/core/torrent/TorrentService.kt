@@ -1,5 +1,6 @@
 package com.nuvio.tv.core.torrent
 
+import android.app.ActivityManager
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
@@ -45,7 +46,7 @@ class TorrentService @Inject constructor(
     private data class EngineConfigurationKey(
         val uploadEnabled: Boolean,
         val torrentProfile: TorrentProfile,
-        val diskCacheCapacityBytes: Long
+        val cacheSize: TorrentCacheSize
     )
 
     private data class DetachedStream(
@@ -59,6 +60,14 @@ class TorrentService @Inject constructor(
     val cacheState: StateFlow<TorrentCacheState> = _cacheState.asStateFlow()
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    init {
+        scope.launch {
+            if (engine == null) {
+                refreshCacheStateFromDisk()
+            }
+        }
+    }
     private val lifecycleLock = Any()
     private val startMutex = Mutex()
     private var statsJob: Job? = null
@@ -91,18 +100,14 @@ class TorrentService @Inject constructor(
             _cacheState.value = _cacheState.value.copy(isClearing = true)
             try {
                 val activeEngine = ensureEngine()
-                if (!_cacheState.value.hasMeasurement) {
-                    delay(SAMPLE_INTERVAL_MS + 100L)
-                    val initial = activeEngine.stats.value
-                    updateCacheState(initial.diskCacheUsedBytes, initial.diskCacheProtectedBytes)
-                }
                 val before = activeEngine.stats.value
                 activeEngine.reclaimDiskCache(0L)
                 delay(SAMPLE_INTERVAL_MS + 100L)
                 val after = activeEngine.stats.value
                 updateCacheState(after.diskCacheUsedBytes, after.diskCacheProtectedBytes)
                 TorrentCacheClearResult(
-                    reclaimedBytes = (before.diskCacheUsedBytes - after.diskCacheUsedBytes).coerceAtLeast(0L),
+                    reclaimedBytes = (after.diskCacheReclaimedBytes - before.diskCacheReclaimedBytes)
+                        .coerceAtLeast(0L),
                     remainingBytes = after.diskCacheUsedBytes,
                     protectedBytes = after.diskCacheProtectedBytes
                 )
@@ -313,27 +318,29 @@ class TorrentService @Inject constructor(
         val configurationKey = EngineConfigurationKey(
             uploadEnabled = settings.enableUpload,
             torrentProfile = settings.torrentProfile,
-            diskCacheCapacityBytes = settings.cacheSize.bytes
+            cacheSize = settings.cacheSize
         )
         engine?.takeIf { engineConfigurationKey == configurationKey }?.let { return it }
 
         closeEngine(engine)
         currentCoroutineContext().ensureActive()
         val stateDirectory = File(context.noBackupFilesDir, "nuvio-engine/state")
-        val cacheDirectory = File(context.cacheDir, "nuvio-engine/payload")
+        val cacheDirectory = File(context.cacheDir, "nuvio-engine")
         check(stateDirectory.mkdirs() || stateDirectory.isDirectory) {
             "Could not create the Nuvio Engine state directory"
         }
         check(cacheDirectory.mkdirs() || cacheDirectory.isDirectory) {
             "Could not create the Nuvio Engine cache directory"
         }
+        migrateNestedPayloadDirectory(cacheDirectory)
         return NuvioEngine.create(
             buildTorrentEngineConfig(
                 stateDirectory = stateDirectory,
                 cacheDirectory = cacheDirectory,
                 uploadEnabled = configurationKey.uploadEnabled,
                 torrentProfile = configurationKey.torrentProfile,
-                diskCacheCapacityBytes = configurationKey.diskCacheCapacityBytes
+                cacheSize = configurationKey.cacheSize,
+                memoryStorageCapacityBytes = memoryStorageCapacityBytes()
             )
         ).also { created ->
             engine = created
@@ -341,6 +348,16 @@ class TorrentService @Inject constructor(
             observeEngineEvents(created)
             Log.i(TAG, "Using Nuvio Engine ${NuvioEngine.version} (${NuvioEngine.protocolBackendVersion})")
         }
+    }
+
+    private fun memoryStorageCapacityBytes(): Long {
+        val activityManager = context.getSystemService(ActivityManager::class.java)
+        val memoryInfo = ActivityManager.MemoryInfo()
+        activityManager?.getMemoryInfo(memoryInfo)
+        return torrentMemoryStorageCapacityBytes(
+            totalMemoryBytes = memoryInfo.totalMem,
+            lowRamDevice = activityManager?.isLowRamDevice ?: true
+        )
     }
 
     private suspend fun closeEngine(target: NuvioEngine?) {
@@ -358,12 +375,30 @@ class TorrentService @Inject constructor(
             } catch (error: Exception) {
                 Log.w(TAG, "Error shutting down Nuvio Engine", error)
             }
+            if (engine == null) {
+                refreshCacheStateFromDisk()
+            }
+        }
+    }
+
+    private fun refreshCacheStateFromDisk() {
+        try {
+            updateCacheState(measureTorrentPayloadBytes(File(context.cacheDir, "nuvio-engine")), 0L)
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not measure the torrent cache", error)
         }
     }
 
     private fun observeEngineEvents(activeEngine: NuvioEngine) {
         engineEventsJob?.cancel()
         engineEventsJob = scope.launch {
+            launch {
+                activeEngine.stats.collect { stats ->
+                    if (engine === activeEngine) {
+                        updateCacheState(stats.diskCacheUsedBytes, stats.diskCacheProtectedBytes)
+                    }
+                }
+            }
             activeEngine.events.collect { event ->
                 Log.i(
                     TorrentDiagnosticTag,
@@ -375,7 +410,6 @@ class TorrentService @Inject constructor(
                     NuvioEventType.TorrentError -> synchronized(lifecycleLock) {
                         if (engine !== activeEngine) return@synchronized
                         val error = unexpectedTorrentError(
-                            requestId = event.requestId,
                             eventTorrentId = event.torrentId,
                             currentTorrentId = currentTorrentId,
                             message = event.message,
@@ -429,7 +463,6 @@ class TorrentService @Inject constructor(
                         null
                     }
                     val aggregate = activeEngine.stats.value
-                    updateCacheState(aggregate.diskCacheUsedBytes, aggregate.diskCacheProtectedBytes)
                     val nowMs = SystemClock.elapsedRealtime()
                     if (nowMs >= nextSampleAtMs) {
                         nextSampleAtMs = nowMs + SAMPLE_INTERVAL_MS

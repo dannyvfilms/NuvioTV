@@ -46,8 +46,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.nuvio.tv.R
 import androidx.tv.material3.Border
-import androidx.tv.material3.Card
-import androidx.tv.material3.CardDefaults
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -72,10 +70,12 @@ fun GridContentCard(
     showLogo: Boolean = false,
     imageCrossfade: Boolean = true,
     isWatched: Boolean = false,
+    isInLibrary: Boolean? = null,
     focusRequester: FocusRequester? = null,
     upFocusRequester: FocusRequester? = null,
     downFocusRequester: FocusRequester? = null,
     depthSurface: CardDepthSurface = CardDepthSurface.POSTERS,
+    showReleaseInfo: Boolean = false,
     onLongPress: (() -> Unit)? = null,
     onFocused: () -> Unit = {}
 ) {
@@ -89,24 +89,33 @@ fun GridContentCard(
     // This ensures grids and rows display landscape/square shapes correctly.
     val cardHeight = when (effectivePosterShape) {
         PosterShape.POSTER -> posterCardStyle.height
-        PosterShape.LANDSCAPE -> posterCardStyle.width / PosterShape.LANDSCAPE.aspectRatio()
+        PosterShape.LANDSCAPE -> {
+            val landscapeWidth = if (globalLandscape) posterCardStyle.height else posterCardStyle.width
+            landscapeWidth / PosterShape.LANDSCAPE.aspectRatio()
+        }
         PosterShape.SQUARE -> posterCardStyle.width
     }
 
-    val requestCardWidth = if (globalLandscape) posterCardStyle.height else posterCardStyle.width
+    // Items that are already landscape (e.g. More Like This, Collections, Trailers)
+    // keep their explicit posterCardStyle width even in global landscape mode.
+    // fillMaxWidth only makes sense inside a grid where cells constrain width.
+    val isNativelyLandscape = item.posterShape == PosterShape.LANDSCAPE
+
+    val landscapeCardWidth = if (globalLandscape && !isNativelyLandscape) posterCardStyle.height else posterCardStyle.width
+
+    val requestCardWidth = landscapeCardWidth
     val requestWidthPx = remember(density, requestCardWidth) { with(density) { requestCardWidth.roundToPx() }.coerceAtLeast(1) }
     val requestHeightPx = remember(density, cardHeight) { with(density) { cardHeight.roundToPx() }.coerceAtLeast(1) }
     var isFocused by remember { mutableStateOf(false) }
     var longPressTriggered by remember { mutableStateOf(false) }
     val longPressKeyTracker = rememberLongPressKeyTracker()
 
-
     Column(
         modifier = modifier
-            .then(if (globalLandscape) Modifier.fillMaxWidth() else Modifier.width(posterCardStyle.width))
+            .width(landscapeCardWidth)
             .recompositionHighlighter()
     ) {
-        Card(
+        LightweightCard(
             onClick = {
                 if (longPressTriggered) {
                     longPressTriggered = false
@@ -170,18 +179,13 @@ fun GridContentCard(
                     }
                     false
                 },
-            shape = CardDefaults.shape(shape = cardShape),
-            colors = CardDefaults.colors(
-                containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                focusedContainerColor = androidx.compose.ui.graphics.Color.Transparent
+            shape = cardShape,
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            focusedBorder = Border(
+                border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
+                shape = cardShape
             ),
-            border = CardDefaults.border(
-                focusedBorder = Border(
-                    border = NuvioTheme.focusRing.border(posterCardStyle.focusedBorderWidth),
-                    shape = cardShape
-                )
-            ),
-            scale = CardDefaults.scale(focusedScale = posterCardStyle.focusedScale)
+            focusedScale = posterCardStyle.focusedScale
         ) {
             Box(
                 modifier = Modifier
@@ -222,7 +226,7 @@ fun GridContentCard(
                     builder.build()
                 }
                 if (effectiveImageUrl.isNullOrBlank()) {
-                    MonochromePosterPlaceholder()
+                    MonochromePosterPlaceholder(contentDescription = item.name)
                 } else {
                     AsyncImage(
                         model = imageModel,
@@ -343,6 +347,13 @@ fun GridContentCard(
                             .padding(end = NuvioTheme.spacing.sm, top = NuvioTheme.spacing.sm)
                             .zIndex(2f)
                     )
+                } else if (isInLibrary ?: LocalLibraryMembershipLookup.current.value.contains(item.id, item.apiType)) {
+                    LibraryMarker(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = NuvioTheme.spacing.sm, top = NuvioTheme.spacing.sm)
+                            .zIndex(2f)
+                    )
                 }
             }
         }
@@ -357,6 +368,17 @@ fun GridContentCard(
                     .then(if (globalLandscape) Modifier.fillMaxWidth() else Modifier.width(posterCardStyle.width))
                     .padding(top = NuvioTheme.spacing.sm, start = NuvioTheme.spacing.xxs, end = NuvioTheme.spacing.xxs)
             )
+            item.releaseInfo?.takeIf { showReleaseInfo }?.let { info ->
+                FocusMarqueeText(
+                    text = info,
+                    focused = isFocused,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NuvioTheme.extendedColors.textSecondary,
+                    modifier = Modifier
+                        .then(if (globalLandscape) Modifier.fillMaxWidth() else Modifier.width(posterCardStyle.width))
+                        .padding(top = 2.dp, start = NuvioTheme.spacing.xxs, end = NuvioTheme.spacing.xxs)
+                )
+            }
         }
     }
 }

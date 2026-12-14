@@ -2,6 +2,7 @@
 
 package com.nuvio.tv.ui.screens.account
 
+import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.util.contentTextDirection
 
@@ -56,6 +57,7 @@ import androidx.tv.material3.Text
 import com.nuvio.tv.domain.model.AuthState
 import androidx.compose.ui.res.stringResource
 import com.nuvio.tv.R
+import com.nuvio.tv.core.util.firstGraphemeOrNull
 
 @Composable
 fun AccountSettingsContent(
@@ -267,7 +269,7 @@ private fun SyncStatChip(label: String, value: String) {
 @Composable
 private fun ProfileSyncRow(profile: ProfileSyncStats) {
     val color = runCatching { Color(android.graphics.Color.parseColor(profile.avatarColorHex)) }
-        .getOrDefault(Color(0xFF1E88E5))
+        .getOrDefault(NuvioPrimitives.blue500)
     val rowShape = RoundedCornerShape(6.dp)
     var isFocused by remember { mutableStateOf(false) }
 
@@ -296,7 +298,7 @@ private fun ProfileSyncRow(profile: ProfileSyncStats) {
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = profile.profileName.firstOrNull()?.uppercase() ?: "?",
+                text = profile.profileName.firstGraphemeOrNull()?.uppercase() ?: "?",
                 color = Color.White,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
@@ -467,8 +469,8 @@ private fun SignOutSettingsButton(
         onClick = onClick,
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.colors(
-            containerColor = Color(0xFFC62828).copy(alpha = 0.12f),
-            focusedContainerColor = Color(0xFFC62828).copy(alpha = 0.25f)
+            containerColor = NuvioPrimitives.red600.copy(alpha = 0.12f),
+            focusedContainerColor = NuvioPrimitives.red600.copy(alpha = 0.25f)
         ),
         border = CardDefaults.border(
             focusedBorder = Border(

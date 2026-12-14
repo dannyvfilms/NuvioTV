@@ -165,11 +165,42 @@ class SearchViewModelSuggestionsTest {
         advanceUntilIdle()
         assertTrue(viewModel.uiState.value.suggestions.isNotEmpty())
 
-        viewModel.onEvent(SearchEvent.QueryChanged(""))
+        viewModel.onEvent(SearchEvent.ClearQuery)
         advanceUntilIdle()
 
         assertEquals(emptyList<String>(), viewModel.uiState.value.suggestions)
         assertEquals("", viewModel.uiState.value.submittedQuery)
+    }
+
+    @Test
+    fun `deleting the last character retires the results and submitted query`() = runTest {
+        val viewModel = newViewModel()
+
+        viewModel.onEvent(SearchEvent.QueryChanged("wolf"))
+        advanceUntilIdle()
+        viewModel.onEvent(SearchEvent.QueryChanged("w"))
+        viewModel.onEvent(SearchEvent.QueryChanged(""))
+        advanceUntilIdle()
+
+        assertEquals("", viewModel.uiState.value.query)
+        assertEquals("", viewModel.uiState.value.submittedQuery)
+        assertEquals(emptyList<CatalogRow>(), viewModel.uiState.value.catalogRows)
+        assertEquals(emptyList<String>(), viewModel.uiState.value.suggestions)
+    }
+
+    @Test
+    fun `deleting the entire query retires an active search`() = runTest {
+        val viewModel = newViewModel()
+
+        viewModel.onEvent(SearchEvent.QueryChanged("wolf"))
+        advanceUntilIdle()
+        viewModel.onEvent(SearchEvent.QueryChanged(""))
+        advanceUntilIdle()
+
+        assertEquals("", viewModel.uiState.value.query)
+        assertEquals("", viewModel.uiState.value.submittedQuery)
+        assertEquals(emptyList<CatalogRow>(), viewModel.uiState.value.catalogRows)
+        assertEquals(emptyList<String>(), viewModel.uiState.value.suggestions)
     }
 
     @Test
@@ -452,6 +483,7 @@ class SearchViewModelSuggestionsTest {
             watchProgressRepository = watchProgress,
             watchedSeriesStateHolder = watchedSeries,
             posterOptions = mockk<PosterOptionsController>(relaxed = true),
+            serverCatalog = mockk { every { searchAddons } returns flowOf(emptyList()) },
             context = mockk<Context>(relaxed = true)
         )
     }

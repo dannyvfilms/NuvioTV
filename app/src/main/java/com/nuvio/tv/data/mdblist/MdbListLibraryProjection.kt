@@ -5,19 +5,20 @@ import com.nuvio.tv.domain.model.LibraryEntry
 internal class MdbListLibraryProjection(snapshot: MdbListLibrarySnapshot) {
     val entries: List<LibraryEntry>
     private val memberships = mutableMapOf<Pair<MdbListItemType, String>, Set<String>>()
+    private val savedListKeys = snapshot.lists.mapTo(mutableSetOf(MDBLIST_WATCHLIST_KEY)) { it.key }
 
     init {
         val index = MdbListMediaIndex(MdbListSyncSnapshot(0))
         snapshot.itemsByList.values.flatten().forEach { index.add(it.type, it.media) }
         val combined = linkedMapOf<String, LibraryEntry>()
         snapshot.itemsByList.forEach { (listKey, items) ->
-            val hasRanks = items.all { it.rank != null }
             items.forEachIndexed { position, item ->
                 val media = index.resolve(item.type, item.media.ids)
                 val key = "${item.type}:${media.ids.key}"
                 val previous = combined[key]
                 val listKeys = previous?.listKeys.orEmpty() + listKey
-                val ranks = previous?.listRanks.orEmpty() + (listKey to if (hasRanks) requireNotNull(item.rank) else position)
+                // Items arrive in the list's saved MDBList order, which is the provider order.
+                val ranks = previous?.listRanks.orEmpty() + (listKey to position)
                 combined[key] = LibraryEntry(
                     id = media.ids.contentId,
                     type = if (item.type == MdbListItemType.MOVIE) "movie" else "series",
@@ -48,4 +49,6 @@ internal class MdbListLibraryProjection(snapshot: MdbListLibrarySnapshot) {
     }
 
     fun membership(id: String, type: String): Set<String> = memberships[mdbListLibraryType(type) to id].orEmpty()
+
+    fun isSaved(id: String, type: String): Boolean = membership(id, type).any { it in savedListKeys }
 }

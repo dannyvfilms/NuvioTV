@@ -22,9 +22,11 @@ class MdbListTrackingLibraryProvider @Inject constructor(
     override val tabs = service.tabs
 
     override fun recognizesListKey(key: String): Boolean =
-        key == MDBLIST_WATCHLIST_KEY || key.startsWith(MDBLIST_LIST_KEY_PREFIX)
+        key == MDBLIST_WATCHLIST_KEY || key.startsWith(MDBLIST_LIST_KEY_PREFIX) || isMdbListReadOnlyListKey(key)
 
     override fun observeMembership(itemId: String, itemType: String) = service.observeMembership(itemId, itemType)
+
+    override fun observeMembershipLookup() = service.observeMembershipLookup()
 
     override fun toggledDefaultMembership(currentMembership: Map<String, Boolean>): Map<String, Boolean> =
         currentMembership + (MDBLIST_WATCHLIST_KEY to (currentMembership[MDBLIST_WATCHLIST_KEY] != true))

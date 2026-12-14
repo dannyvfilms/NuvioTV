@@ -18,6 +18,7 @@ import com.nuvio.tv.domain.model.CosmeticEntitlement
 import com.nuvio.tv.domain.model.UserProfile
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 sealed interface CreateProfileResult {
@@ -93,6 +95,11 @@ class ProfileSelectionViewModel @Inject constructor(
     private val _isPinOperationInProgress = MutableStateFlow(false)
     val isPinOperationInProgress: StateFlow<Boolean> = _isPinOperationInProgress.asStateFlow()
 
+    // Declared before init: the theme collector below can emit synchronously on
+    // Main.immediate when the theme stores are already cached.
+    private val _profileThemes = MutableStateFlow<Map<Int, com.nuvio.tv.domain.model.AppTheme>>(emptyMap())
+    val profileThemes: StateFlow<Map<Int, com.nuvio.tv.domain.model.AppTheme>> = _profileThemes.asStateFlow()
+
     init {
         refreshProfilePinStates()
         viewModelScope.launch {
@@ -126,9 +133,6 @@ class ProfileSelectionViewModel @Inject constructor(
             }
         }
     }
-
-    private val _profileThemes = MutableStateFlow<Map<Int, com.nuvio.tv.domain.model.AppTheme>>(emptyMap())
-    val profileThemes: StateFlow<Map<Int, com.nuvio.tv.domain.model.AppTheme>> = _profileThemes.asStateFlow()
 
     fun loadAvatarCatalog() {
         viewModelScope.launch {
@@ -258,9 +262,13 @@ class ProfileSelectionViewModel @Inject constructor(
 
     fun deleteProfile(id: Int) {
         viewModelScope.launch {
-            profileManager.deleteProfile(id)
-            profileSyncService.deleteProfileData(id)
-            profileSyncService.pushToRemote()
+            // Not cancellable as a whole: Back mid-delete cancels this scope, and a delete that stops after
+            // its local half leaves the profile on the server, so the next pull lists it again, empty.
+            withContext(NonCancellable) {
+                profileManager.deleteProfile(id)
+                profileSyncService.deleteProfileData(id)
+                profileSyncService.pushToRemote()
+            }
             refreshProfilePinStates()
         }
     }

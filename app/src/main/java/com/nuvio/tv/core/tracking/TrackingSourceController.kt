@@ -37,6 +37,7 @@ class TrackingSourceController @Inject constructor(
         val profileId = profileManager.activeProfileId.value
         mutationMutex.withLock {
             if (profileManager.activeProfileId.value != profileId) return
+            settingsDataStore.setRememberedWatchProgressSource(null, profileId)
             if (settingsDataStore.getWatchProgressSource(profileId) == source) return
             applyWatchProgressSource(source, profileId)
         }
@@ -46,6 +47,7 @@ class TrackingSourceController @Inject constructor(
         val profileId = profileManager.activeProfileId.value
         mutationMutex.withLock {
             if (profileManager.activeProfileId.value != profileId) return
+            settingsDataStore.setRememberedLibrarySourceMode(null, profileId)
             if (settingsDataStore.getLibrarySourceMode(profileId) == mode) return
             applyLibrarySourceMode(mode, profileId)
         }
@@ -55,16 +57,38 @@ class TrackingSourceController @Inject constructor(
         connectedProviderIds: Set<TrackingProviderId>
     ): TrackingSourceSelection = mutationMutex.withLock {
         val profileId = profileManager.activeProfileId.value
-        val requested = TrackingSourceSelection(
+        val stored = TrackingSourceSelection(
             watchProgressSource = settingsDataStore.getWatchProgressSource(profileId),
             librarySourceMode = settingsDataStore.getLibrarySourceMode(profileId)
         )
+        val rememberedProgress = settingsDataStore.getRememberedWatchProgressSource(profileId)
+        val rememberedLibrary = settingsDataStore.getRememberedLibrarySourceMode(profileId)
+        val requested = TrackingSourceSelection(
+            watchProgressSource = rememberedProgress?.takeIf {
+                stored.watchProgressSource == WatchProgressSource.NUVIO_SYNC && it.providerId in connectedProviderIds
+            } ?: stored.watchProgressSource,
+            librarySourceMode = rememberedLibrary?.takeIf {
+                stored.librarySourceMode == LibrarySourceMode.LOCAL && it.providerId in connectedProviderIds
+            } ?: stored.librarySourceMode
+        )
         val effective = effectiveTrackingSourceSelection(requested, connectedProviderIds)
         if (profileManager.activeProfileId.value != profileId) return@withLock effective
-        if (requested.watchProgressSource != effective.watchProgressSource) {
+        if (stored.watchProgressSource != effective.watchProgressSource) {
+            when {
+                effective.watchProgressSource == rememberedProgress ->
+                    settingsDataStore.setRememberedWatchProgressSource(null, profileId)
+                stored.watchProgressSource.providerId != null ->
+                    settingsDataStore.setRememberedWatchProgressSource(stored.watchProgressSource, profileId)
+            }
             applyWatchProgressSource(effective.watchProgressSource, profileId)
         }
-        if (requested.librarySourceMode != effective.librarySourceMode) {
+        if (stored.librarySourceMode != effective.librarySourceMode) {
+            when {
+                effective.librarySourceMode == rememberedLibrary ->
+                    settingsDataStore.setRememberedLibrarySourceMode(null, profileId)
+                stored.librarySourceMode.providerId != null ->
+                    settingsDataStore.setRememberedLibrarySourceMode(stored.librarySourceMode, profileId)
+            }
             applyLibrarySourceMode(effective.librarySourceMode, profileId)
         }
         effective
@@ -72,19 +96,32 @@ class TrackingSourceController @Inject constructor(
 
     private suspend fun applyWatchProgressSource(source: WatchProgressSource, profileId: Int) {
         settingsDataStore.setWatchProgressSource(source, profileId)
-        if (profileManager.activeProfileId.value != profileId) return
-        continueWatchingEnrichmentCache.saveInProgressSnapshot(emptyList(), force = true)
-        continueWatchingEnrichmentCache.saveNextUpSnapshot(emptyList(), force = true)
+        // The stored source changed for [profileId] even when it is no longer active, so its
+        // snapshots of the previous source go too. They name [profileId] and touch no other profile.
+        continueWatchingEnrichmentCache.saveInProgressSnapshot(emptyList(), force = true, profileId = profileId)
+        continueWatchingEnrichmentCache.saveNextUpSnapshot(emptyList(), force = true, profileId = profileId)
         val provider = source.providerId?.let(progressProviders::provider)
+        if (provider != null) {
+            // Straight to [profileId]'s store, before the active-profile check: its badge ids were built
+            // from the source it just left, and a switch during the saves above must not skip them.
+            watchedSeriesStateHolder.clearStoredIds(profileId)
+        }
+        if (profileManager.activeProfileId.value != profileId) return
         if (provider != null) {
             if (provider.clearsLocalProgressOnSelection) {
                 watchProgressPreferences.clearAllPreservingNonTraktIds(profileId) { contentId ->
                     provider.retainsLocalProgress(contentId)
                 }
             }
-            watchedItemsPreferences.clearAll(profileId)
-            watchedSeriesStateHolder.update(emptySet())
-            provider.refresh(TrackingRefreshIntent.USER_INITIATED)
+            watchedItemsPreferences.clearAllKeepingPendingProviderMarks(profileId)
+            // Again, after the clears above: a Home pipeline run during them can have stored badge ids
+            // computed from the source [profileId] just left. Straight to its store, so a switch during
+            // the clears does not skip it.
+            watchedSeriesStateHolder.clearStoredIds(profileId)
+            // The provider refreshes whichever profile is active, so only while that is still [profileId].
+            if (profileManager.activeProfileId.value == profileId) {
+                provider.refresh(TrackingRefreshIntent.USER_INITIATED)
+            }
         } else if (source == WatchProgressSource.NUVIO_SYNC) {
             repopulateWatchedItemsFromNuvioSync(profileId)
             if (profileManager.activeProfileId.value == profileId) {

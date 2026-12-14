@@ -20,7 +20,9 @@ data class DebridSettings(
     val streamCodecFilter: DebridStreamCodecFilter = DebridStreamCodecFilter.ANY,
     val streamPreferences: DebridStreamPreferences = DebridStreamPreferences(),
     val streamNameTemplate: String = DebridStreamFormatterDefaults.NAME_TEMPLATE,
-    val streamDescriptionTemplate: String = DebridStreamFormatterDefaults.DESCRIPTION_TEMPLATE
+    val streamDescriptionTemplate: String = DebridStreamFormatterDefaults.DESCRIPTION_TEMPLATE,
+    /** On: media server results are shown with the stream templates too, instead of their usual details. */
+    val formatServerResults: Boolean = false
 ) {
     val hasAnyApiKey: Boolean
         get() = DebridProviders.configuredServices(this).isNotEmpty()
@@ -236,6 +238,7 @@ enum class DebridStreamLanguage(val code: String, val label: String) {
     JA("ja", "Japanese"),
     KO("ko", "Korean"),
     ZH("zh", "Chinese"),
+    HE("he", "Hebrew"),
     MULTI("multi", "Multi"),
     UNKNOWN("unknown", "Unknown")
 }
